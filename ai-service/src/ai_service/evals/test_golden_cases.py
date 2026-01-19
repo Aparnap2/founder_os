@@ -18,7 +18,8 @@ from typing import Optional
 from deepeval.test_case import LLMTestCase
 
 import sys
-sys.path.insert(0, '/home/aparna/Desktop/founder_os/ai-service/src')
+import os
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 
 from ai_service.agents.sentinel.state import create_initial_sentinel_state
 from ai_service.agents.sentinel.nodes import check_compliance
