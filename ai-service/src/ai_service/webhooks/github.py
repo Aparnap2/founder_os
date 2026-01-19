@@ -22,7 +22,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/webhook", tags=["webhook"])
 
 # Configuration - should come from environment in production
-GITHUB_WEBHOOK_SECRET: str | None = None  # Set via GITHUB_WEBHOOK_SECRET env
+import os
+GITHUB_WEBHOOK_SECRET: str | None = os.getenv("GITHUB_WEBHOOK_SECRET")
 
 
 def verify_signature(payload: bytes, signature: str | None) -> bool:
