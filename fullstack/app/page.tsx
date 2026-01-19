@@ -106,7 +106,8 @@ export default function Home() {
       try {
         // Check AI service
         try {
-          const aiRes = await fetch("http://localhost:8000/health");
+          const aiServiceUrl = process.env.NEXT_PUBLIC_AI_SERVICE_URL || "http://localhost:8000";
+          const aiRes = await fetch(`${aiServiceUrl}/health`);
           setServiceStatus((prev) => ({ ...prev, ai: aiRes.ok }));
         } catch {
           setServiceStatus((prev) => ({ ...prev, ai: false }));
