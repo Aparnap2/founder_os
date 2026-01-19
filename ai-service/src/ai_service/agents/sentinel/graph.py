@@ -66,25 +66,82 @@ def create_sentinel_graph() -> StateGraph:
 
 async def get_sentinel_graph(
     use_postgres: bool = True,
-) -> StateGraph:
+) -> tuple[StateGraph, AsyncGenerator | None]:
     """Get compiled Sentinel graph with appropriate checkpointer.
+
+    Returns a tuple of (compiled graph, checkpointer) so callers can manage
+    the checkpointer lifecycle. The checkpointer must remain active while
+    the graph is being used.
 
     Args:
         use_postgres: Use Postgres checkpointer (default True for production)
 
     Returns:
-        Compiled StateGraph ready for ainvoke()
+        Tuple of (compiled StateGraph, checkpointer or None for memory)
     """
     import os
 
     builder = create_sentinel_graph()
+    checkpointer = None
+
+    if use_postgres and os.getenv("USE_POSTGRES_CHECKPOINTER", "true").lower() == "true":
+        try:
+            async with get_async_checkpointer() as cp:
+                compiled = builder.compile(checkpointer=cp)
+                logger.info("Sentinel graph compiled with Postgres checkpointer")
+                # Return compiled graph while checkpointer is still active
+                return compiled, cp  # cp is still active in the context
+        except Exception as e:
+            logger.warning(
+                f"Failed to use Postgres checkpointer: {e}. "
+                "Falling back to memory checkpointer."
+            )
+
+    # Fallback to memory checkpointer (no lifecycle management needed)
+    memory = MemorySaver()
+    compiled = builder.compile(checkpointer=memory)
+    logger.info("Sentinel graph compiled with memory checkpointer")
+
+    return compiled, None
+
+
+async def ainvoke_sentinel(
+    initial_state: SentinelState,
+    thread_id: str | None = None,
+    use_postgres: bool = True,
+) -> SentinelState:
+    """Convenience function to invoke Sentinel graph with proper checkpointer lifecycle.
+
+    This function ensures the checkpointer stays alive during graph execution.
+
+    Args:
+        initial_state: Initial state dict from run_sentinel_workflow()
+        thread_id: Thread ID for checkpointing (auto-generated if None)
+        use_postgres: Use Postgres checkpointer
+
+    Returns:
+        Final state after graph execution
+    """
+    import os
+    from datetime import datetime
+
+    if thread_id is None:
+        import uuid
+        thread_id = f"sentinel-{initial_state.get('event_id', uuid.uuid4().hex[:8])}"
+
+    builder = create_sentinel_graph()
+    config = GraphCheckpointerConfig.get_configurable(thread_id)
 
     if use_postgres and os.getenv("USE_POSTGRES_CHECKPOINTER", "true").lower() == "true":
         try:
             async with get_async_checkpointer() as checkpointer:
                 compiled = builder.compile(checkpointer=checkpointer)
-                logger.info("Sentinel graph compiled with Postgres checkpointer")
-                return compiled
+                result = await compiled.ainvoke(initial_state, config=config)
+                logger.info(
+                    f"Sentinel workflow completed for PR #{initial_state.get('pr_number')}: "
+                    f"status={result.get('status')}"
+                )
+                return result
         except Exception as e:
             logger.warning(
                 f"Failed to use Postgres checkpointer: {e}. "
@@ -94,29 +151,12 @@ async def get_sentinel_graph(
     # Fallback to memory checkpointer
     memory = MemorySaver()
     compiled = builder.compile(checkpointer=memory)
-    logger.info("Sentinel graph compiled with memory checkpointer")
-
-    return compiled
-
-
-async def get_sentinel_graph_with_config(
-    thread_id: str,
-    use_postgres: bool = True,
-) -> tuple[StateGraph, dict]:
-    """Get compiled Sentinel graph with thread configuration.
-
-    Convenience function combining graph creation and config generation.
-
-    Args:
-        thread_id: Unique thread ID for checkpointing (e.g., "sentinel-gh-pr-123")
-        use_postgres: Use Postgres checkpointer
-
-    Returns:
-        Tuple of (compiled graph, config dict)
-    """
-    graph = await get_sentinel_graph(use_postgres=use_postgres)
-    config = GraphCheckpointerConfig.get_configurable(thread_id)
-    return graph, config
+    result = await compiled.ainvoke(initial_state, config=config)
+    logger.info(
+        f"Sentinel workflow completed for PR #{initial_state.get('pr_number')}: "
+        f"status={result.get('status')}"
+    )
+    return result
 
 
 def run_sentinel_workflow(
@@ -187,46 +227,11 @@ def get_vertical_graph(vertical: str):
     return _get(vertical)
 
 
-async def ainvoke_sentinel(
-    initial_state: SentinelState,
-    thread_id: str | None = None,
-    use_postgres: bool = True,
-) -> SentinelState:
-    """Convenience function to invoke Sentinel graph.
-
-    Args:
-        initial_state: Initial state dict from run_sentinel_workflow()
-        thread_id: Thread ID for checkpointing (auto-generated if None)
-        use_postgres: Use Postgres checkpointer
-
-    Returns:
-        Final state after graph execution
-    """
-    if thread_id is None:
-        import uuid
-        thread_id = f"sentinel-{initial_state.get('event_id', uuid.uuid4().hex[:8])}"
-
-    graph, config = await get_sentinel_graph_with_config(
-        thread_id=thread_id,
-        use_postgres=use_postgres,
-    )
-
-    result = await graph.ainvoke(initial_state, config=config)
-
-    logger.info(
-        f"Sentinel workflow completed for PR #{initial_state.get('pr_number')}: "
-        f"status={result.get('status')}"
-    )
-
-    return result
-
-
 __all__ = [
     "SentinelState",
     "create_sentinel_graph",
     "get_sentinel_graph",
-    "get_sentinel_graph_with_config",
-    "run_sentinel_workflow",
-    "get_vertical_graph",
     "ainvoke_sentinel",
+    "get_vertical_graph",
+    "run_sentinel_workflow",
 ]

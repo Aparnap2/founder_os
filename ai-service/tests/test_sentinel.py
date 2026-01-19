@@ -6,12 +6,14 @@ to avoid external API calls during testing.
 
 import pytest
 import asyncio
+import sys
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from datetime import datetime, timezone
 
-# Add src to path for imports
-import sys
-sys.path.insert(0, '/home/aparna/Desktop/founder_os/ai-service/src')
+# Add src to path for imports (dynamic path relative to test file)
+_src_dir = Path(__file__).resolve().parents[1] / "src"
+sys.path.insert(0, str(_src_dir))
 
 from ai_service.integrations.mock_clients import (
     MockGitHubClient,

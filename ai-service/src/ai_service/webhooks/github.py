@@ -15,8 +15,7 @@ from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request
 
-from ai_service.agents.sentinel.graph import get_sentinel_graph
-from ai_service.infrastructure.checkpointer import GraphCheckpointerConfig
+from ai_service.agents.sentinel.graph import ainvoke_sentinel
 
 logger = logging.getLogger(__name__)
 
@@ -170,13 +169,8 @@ async def github_webhook(request: Request) -> dict[str, Any]:
             "error": None,
         }
 
-        # Get graph configuration
-        thread_id = GraphCheckpointerConfig.get_thread_id(pr_id, "sentinel")
-        config = GraphCheckpointerConfig.get_configurable(thread_id)
-
-        # Invoke Sentinel graph
-        graph = await get_sentinel_graph()
-        await graph.ainvoke(initial_state, config=config)
+        # Invoke Sentinel graph with proper checkpointer lifecycle
+        await ainvoke_sentinel(initial_state, thread_id=pr_id)
 
         logger.info(f"Sentinel invoked successfully for PR #{pr_number}")
 
