@@ -68,18 +68,28 @@ def build_guard_graph() -> StateGraph:
     graph.add_edge("revoke", "report")
 
     # Clean -> Report
-    graph.add_edge("report", "END")
+    graph.add_edge("report", END)
 
     return graph
 
 
 async def _scan_iam_node(state: GuardState) -> GuardState:
-    """Scan IAM users from AWS."""
-    aws_client = AWSClient()
+    """Scan IAM users from AWS.
+
+    Uses aws_client from state if provided, otherwise creates a new one.
+    Only closes the client if we created it locally.
+    """
+    aws_client = state.get("aws_client")
+    local_aws_client = aws_client is None
+
+    if local_aws_client:
+        aws_client = AWSClient()
 
     try:
         iam_users = await scan_iam_users(aws_client)
-        aws_client.close()
+
+        if local_aws_client:
+            aws_client.close()
 
         return {
             **state,
@@ -88,7 +98,8 @@ async def _scan_iam_node(state: GuardState) -> GuardState:
 
     except Exception as e:
         logger.error(f"Failed to scan IAM: {e}")
-        aws_client.close()
+        if local_aws_client:
+            aws_client.close()
         return {
             **state,
             "error_message": str(e),
@@ -96,13 +107,17 @@ async def _scan_iam_node(state: GuardState) -> GuardState:
 
 
 async def _scan_external_node(state: GuardState) -> GuardState:
-    """Scan external memberships (Slack/GitHub)."""
+    """Scan external memberships (Slack/GitHub).
+
+    Returns None for slack_emails and/or github_emails when the
+    corresponding client is missing or an exception occurs.
+    """
     slack_emails, github_emails = await scan_external_memberships()
 
     return {
         **state,
-        "slack_members": slack_emails,
-        "github_members": github_emails,
+        "slack_members": slack_emails or [],
+        "github_members": github_emails or [],
     }
 
 
@@ -110,8 +125,8 @@ def _detect_node(state: GuardState) -> GuardState:
     """Detect departures and stale users."""
     departed = detect_departures(
         iam_users=state.get("iam_users", []),
-        slack_emails=state.get("slack_members", []),
-        github_emails=state.get("github_members", []),
+        slack_emails=state.get("slack_members"),
+        github_emails=state.get("github_members"),
     )
 
     stale = detect_stale_users(
@@ -152,7 +167,17 @@ async def _alerts_node(state: GuardState) -> GuardState:
 
 
 async def _revoke_node(state: GuardState) -> GuardState:
-    """Execute access revocation."""
+    """Execute access revocation.
+
+    Uses aws_client from state if provided, otherwise creates a new one.
+    Only closes the client if we created it locally.
+    """
+    aws_client = state.get("aws_client")
+    local_aws_client = aws_client is None
+
+    if local_aws_client:
+        aws_client = AWSClient()
+
     users = state.get("users_to_revoke", [])
 
     # Check if approved
@@ -160,14 +185,14 @@ async def _revoke_node(state: GuardState) -> GuardState:
 
     if not approved:
         logger.info("Revocation not approved, skipping")
+        if local_aws_client:
+            aws_client.close()
         return {
             **state,
             "revoked_users": [],
             "removed_from_groups": {},
             "deleted_access_keys": {},
         }
-
-    aws_client = AWSClient()
 
     try:
         result = await execute_revocation(
@@ -178,7 +203,8 @@ async def _revoke_node(state: GuardState) -> GuardState:
             dry_run=state.get("dry_run", True),
         )
 
-        aws_client.close()
+        if local_aws_client:
+            aws_client.close()
 
         return {
             **state,
@@ -187,7 +213,8 @@ async def _revoke_node(state: GuardState) -> GuardState:
 
     except Exception as e:
         logger.error(f"Revocation failed: {e}")
-        aws_client.close()
+        if local_aws_client:
+            aws_client.close()
         return {
             **state,
             "error_message": str(e),
@@ -234,6 +261,8 @@ async def run_guard_scan(
     """
     from ai_service.integrations.aws import AWSClient as DefaultAWSClient
 
+    created_aws_client = aws_client is None
+
     if aws_client is None:
         aws_client = DefaultAWSClient()
 
@@ -259,10 +288,14 @@ async def run_guard_scan(
         "dry_run": dry_run,
         "error_message": None,
         "report": "",
+        # Inject aws_client into state
+        "aws_client": aws_client,
     }
 
     try:
         final_state = await app.ainvoke(initial_state)
         return final_state
     finally:
-        aws_client.close()
+        # Only close if we created the client
+        if created_aws_client:
+            aws_client.close()

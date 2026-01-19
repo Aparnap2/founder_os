@@ -9,6 +9,7 @@ import logging
 from datetime import datetime
 from enum import Enum
 from typing import Optional
+from urllib.parse import quote_plus
 
 import httpx
 from pydantic import BaseModel, Field
@@ -169,10 +170,11 @@ class LemonSqueezyClient:
         Returns:
             List of subscriptions
         """
-        # List subscriptions filtered by customer email
+        # URL-encode customer_email to prevent injection and handle special chars
+        encoded_email = quote_plus(customer_email)
         data = await self._request(
             "GET",
-            f"/subscriptions?filter[customer_email]={customer_email}",
+            f"/subscriptions?filter[customer_email]={encoded_email}",
         )
 
         subscriptions = []
@@ -200,12 +202,12 @@ class LemonSqueezyClient:
         Returns:
             Updated subscription
         """
-        data = await self._request(
+        await self._request(
             "POST",
             f"/subscriptions/{subscription_id}/cancel",
         )
 
-        return self.get_subscription(subscription_id)
+        return await self.get_subscription(subscription_id)
 
     def verify_webhook_signature(
         self,

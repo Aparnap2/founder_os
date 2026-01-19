@@ -71,11 +71,19 @@ def build_watchman_graph() -> StateGraph:
 
 
 async def _gather_context_node(state: WatchmanState) -> WatchmanState:
-    """Gather context from graph database."""
+    """Gather context from graph database.
+
+    Uses graph from state if provided, otherwise creates a new one.
+    Only closes the graph if we created it locally.
+    """
     org_id = state.get("org_id", "default")
 
-    # Create graph connection
-    graph = GraphService()
+    # Check if graph was provided in state
+    graph = state.get("graph")
+    local_graph = graph is None
+
+    if local_graph:
+        graph = GraphService()
 
     try:
         context = await gather_context(
@@ -84,7 +92,8 @@ async def _gather_context_node(state: WatchmanState) -> WatchmanState:
             minutes_active=30,
         )
 
-        await graph.close()
+        if local_graph:
+            await graph.close()
 
         return {
             **state,
@@ -94,7 +103,8 @@ async def _gather_context_node(state: WatchmanState) -> WatchmanState:
 
     except Exception as e:
         logger.error(f"Failed to gather context: {e}")
-        await graph.close()
+        if local_graph:
+            await graph.close()
         return {
             **state,
             "error_message": f"Context gathering failed: {str(e)}",
@@ -133,8 +143,17 @@ def _should_execute(state: WatchmanState) -> str:
 
 
 async def _execute_node(state: WatchmanState) -> WatchmanState:
-    """Execute shutdown and return result."""
-    aws_client = AWSClient()
+    """Execute shutdown and return result.
+
+    Uses aws_client from state if provided, otherwise creates a new one.
+    Only closes the client if we created it locally.
+    """
+    # Check if aws_client was provided in state
+    aws_client = state.get("aws_client")
+    local_aws_client = aws_client is None
+
+    if local_aws_client:
+        aws_client = AWSClient()
 
     try:
         result = await execute_shutdown(
@@ -145,7 +164,8 @@ async def _execute_node(state: WatchmanState) -> WatchmanState:
             dry_run=state.get("dry_run", True),
         )
 
-        aws_client.close()
+        if local_aws_client:
+            aws_client.close()
 
         return {
             **state,
@@ -157,7 +177,8 @@ async def _execute_node(state: WatchmanState) -> WatchmanState:
 
     except Exception as e:
         logger.error(f"Shutdown execution failed: {e}")
-        aws_client.close()
+        if local_aws_client:
+            aws_client.close()
         return {
             **state,
             "error_message": str(e),
@@ -222,6 +243,10 @@ async def run_watchman_check(
     from ai_service.memory.graph import GraphService as DefaultGraphService
     from ai_service.integrations.aws import AWSClient as DefaultAWSClient
 
+    # Track ownership of clients
+    created_graph = graph is None
+    created_aws_client = aws_client is None
+
     # Use provided clients or create defaults
     if graph is None:
         graph = DefaultGraphService()
@@ -249,11 +274,17 @@ async def run_watchman_check(
         "check_timestamp": datetime.utcnow(),
         "org_id": org_id,
         "report": "",
+        # Inject clients into state
+        "graph": graph,
+        "aws_client": aws_client,
     }
 
     try:
         final_state = await app.ainvoke(initial_state)
         return final_state
     finally:
-        await graph.close()
-        aws_client.close()
+        # Only close clients we created
+        if created_graph:
+            await graph.close()
+        if created_aws_client:
+            aws_client.close()

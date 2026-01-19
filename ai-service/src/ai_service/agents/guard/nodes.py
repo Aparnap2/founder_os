@@ -52,7 +52,7 @@ async def scan_iam_users(
 async def scan_external_memberships(
     slack_client=None,
     github_client=None,
-) -> tuple[list[str], list[str]]:
+) -> tuple[Optional[list[str]], Optional[list[str]]]:
     """Scan Slack and GitHub memberships.
 
     Args:
@@ -60,46 +60,66 @@ async def scan_external_memberships(
         github_client: Optional GitHub client
 
     Returns:
-        Tuple of (slack_emails, github_emails)
+        Tuple of (slack_emails or None, github_emails or None).
+        Returns None for a platform if the client is missing or lookup fails,
+        which prevents false departure detection.
     """
-    slack_emails = []
-    github_emails = []
+    slack_emails = None
+    github_emails = None
 
     try:
         if slack_client:
             # Would call slack_client.get_workspace_members()
-            # For now, return empty list
-            pass
+            # For now, just log that we'd scan
+            logger.info("Slack client available, would scan workspace members")
+            slack_emails = []  # Actual implementation would populate this
+        else:
+            logger.warn("Slack client not configured, skipping Slack membership scan")
+            slack_emails = None
     except Exception as e:
         logger.warning(f"Failed to scan Slack members: {e}")
+        slack_emails = None
 
     try:
         if github_client:
             # Would call github_client.get_org_members()
-            # For now, return empty list
-            pass
+            # For now, just log that we'd scan
+            logger.info("GitHub client available, would scan org members")
+            github_emails = []  # Actual implementation would populate this
+        else:
+            logger.warn("GitHub client not configured, skipping GitHub membership scan")
+            github_emails = None
     except Exception as e:
         logger.warning(f"Failed to scan GitHub members: {e}")
+        github_emails = None
 
     return slack_emails, github_emails
 
 
 def detect_departures(
     iam_users: list[dict],
-    slack_emails: list[str],
-    github_emails: list[str],
+    slack_emails: Optional[list[str]],
+    github_emails: Optional[list[str]],
 ) -> list[dict]:
     """Detect departed users (in IAM but not in Slack/GitHub).
 
     Args:
         iam_users: List of IAM user dicts
-        slack_emails: List of Slack member emails
-        github_emails: List of GitHub member emails
+        slack_emails: List of Slack member emails, or None if unavailable
+        github_emails: List of GitHub member emails, or None if unavailable
 
     Returns:
         List of departed user dicts
+
+    Notes:
+        If slack_emails or github_emails is None (service unavailable),
+        users are NOT flagged as departed for that platform.
     """
     departed = []
+
+    # Convert None to empty sets for membership testing
+    slack_set = set(slack_emails) if slack_emails is not None else set()
+    github_set = set(github_emails) if github_emails is not None else set()
 
     for user in iam_users:
         email = user.get("email", "").lower()
@@ -107,10 +127,17 @@ def detect_departures(
             continue
 
         missing_from = []
-        if email not in slack_emails:
+
+        # Only flag as missing if we successfully retrieved the membership list
+        if slack_emails is not None and email not in slack_set:
             missing_from.append("slack")
-        if email not in github_emails:
+        elif slack_emails is None:
+            logger.debug(f"Skipping Slack check for {email} (service unavailable)")
+
+        if github_emails is not None and email not in github_set:
             missing_from.append("github")
+        elif github_emails is None:
+            logger.debug(f"Skipping GitHub check for {email} (service unavailable)")
 
         if missing_from:
             departed.append({

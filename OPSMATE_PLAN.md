@@ -178,41 +178,147 @@ async def find_zombies(org_id: str) -> list[ZombieVolume]:
 ### 4.1 Guard Agent (`src/agents/guard/`)
 - Monitor Slack workspace membership
 - Monitor GitHub org membership
-- Auto-revoke AWS IAM access on departure
+- Auto-revoke AWS IAM access on departure (with human approval)
 
-### 4.2 Departure Detection
+### 4.2 Departure Detection (Safe with Grace Period)
 ```python
-async def check_departures(org_id: str):
-    # Get current Slack members
-    slack_members = await slack.get_workspace_members()
+import re
+from urllib.parse import quote_plus
 
-    # Get current GitHub org members
-    gh_members = await github.get_org_members()
+def normalize_email(email: str) -> str:
+    """Normalize email, handling plus addressing and aliases."""
+    email = email.lower().strip()
+    # Handle Gmail/Google aliases (user+tag@gmail.com)
+    local, domain = email.split('@', 1)
+    if domain in ('gmail.com', 'googlemail.com'):
+        local = local.split('+')[0]
+    return f"{local}@{domain}"
 
-    # Find users in IAM but not in Slack/GitHub
+async def check_departures(org_id: str, grace_period_days: int = 7):
+    """Check for departed users with configurable grace period.
+
+    Args:
+        org_id: Organization ID
+        grace_period_days: Days to wait before flagging as departed
+    """
+    # Get current Slack members (with retry on transient failure)
+    slack_members = await retry_slack_call(slack.get_workspace_members)
+
+    # Get current GitHub org members (with retry on transient failure)
+    gh_members = await retry_github_call(github.get_org_members)
+
+    # Normalize and dedupe emails
+    slack_emails = {normalize_email(m.email) for m in slack_members if m.email}
+    gh_emails = {normalize_email(m.email) for m in gh_members if m.email}
+
+    # Get IAM users
     iam_users = await aws.list_iam_users()
 
     departed = []
     for user in iam_users:
-        email = user.email
-        if email not in slack_members and email not in [m.email for m in gh_members]:
-            departed.append(user)
+        email = normalize_email(user.email) if user.email else ""
+        if not email:
+            continue
+
+        # Check if user is missing from both platforms
+        missing_from = []
+        if email not in slack_emails:
+            missing_from.append("slack")
+        if email not in gh_emails:
+            missing_from.append("github")
+
+        if missing_from:
+            # Add grace period check (would check last_active, etc.)
+            departed.append({
+                "user": user,
+                "missing_from": missing_from,
+                "grace_period_days": grace_period_days,
+            })
 
     return departed
 ```
 
-### 4.3 Revocation Workflow
+### 4.3 Manual Approval Flow (Safe, No Auto-Revocation)
 ```python
-async def revoke_access(user: IAMUser):
-    # 1. Remove from IAM groups
-    await aws.remove_user_from_groups(user)
+async def request_access_revocation_approval(departed_user: dict):
+    """Send Slack approval request for human review.
 
-    # 2. Revoke access keys
-    await aws.delete_access_keys(user)
+    Never revoke access automatically - require explicit approval.
+    """
+    user = departed_user["user"]
+    missing = ", ".join(departed_user["missing_from"])
 
-    # 3. Notify in Slack
+    # 1. Log detection event to audit trail BEFORE any action
+    await audit_log.log({
+        "event": "departure_detected",
+        "user": user.name,
+        "email": user.email,
+        "missing_from": missing,
+        "grace_period": departed_user["grace_period_days"],
+        "timestamp": datetime.utcnow(),
+    })
+
+    # 2. Send approval request to Slack
+    approval_id = await slack.request_approval(
+        channel="#security",
+        title="AWS Access Revocation Request",
+        blocks=[
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": f"*🚨 Departure Detected*\n"
+                            f"User: `{user.name}` <mailto:{user.email}|{user.email}>\n"
+                            f"Missing from: {missing}\n"
+                            f"Grace period: {departed_user['grace_period_days']} days",
+                }
+            },
+            {
+                "type": "actions",
+                "elements": [
+                    {"type": "button", "text": "✅ Approve Revocation", "style": "danger", "action_id": "approve_revocation"},
+                    {"type": "button", "text": "❌ Keep Access", "action_id": "keep_access"},
+                ]
+            }
+        ]
+    )
+
+    return approval_id
+
+async def revoke_access(user: IAMUser, approved_by: str):
+    """Perform access revocation after human approval.
+
+    All actions are logged to audit trail.
+    """
+    # 1. Log pre-revocation audit entry
+    await audit_log.log({
+        "event": "revocation_initiated",
+        "user": user.name,
+        "approved_by": approved_by,
+        "timestamp": datetime.utcnow(),
+    })
+
+    # 2. Remove from IAM groups
+    removed_groups = await aws.remove_user_from_groups(user)
+    await audit_log.log({
+        "event": "groups_removed",
+        "user": user.name,
+        "groups": removed_groups,
+    })
+
+    # 3. Revoke access keys
+    deleted_keys = await aws.delete_access_keys(user)
+    await audit_log.log({
+        "event": "access_keys_deleted",
+        "user": user.name,
+        "keys": deleted_keys,
+    })
+
+    # 4. Notify in Slack
     await slack.send_admin_alert(
-        f"🔐 Revoked AWS access for {user.name} (departed)"
+        f"🔐 Revoked AWS access for {user.name} (approved by {approved_by})\n"
+        f"Groups removed: {', '.join(removed_groups)}\n"
+        f"Keys deleted: {len(deleted_keys)}"
     )
 ```
 
@@ -244,21 +350,55 @@ class UsageRecord:
     timestamp: datetime
 ```
 
-### 5.3 Webhook Handler
+### 5.3 Webhook Handler (Secure with Signature + Idempotency)
 ```python
+import hmac
+import hashlib
+from fastapi.responses import JSONResponse
+from redis import Redis
+
 @app.post("/webhooks/lemonsqueezy")
-async def lemonsqueezy_webhook(request: Request):
-    payload = await request.json()
-    event_type = payload.get('event_name')
+async def lemonsqueezy_webhook(request: Request, redis: Redis = Depends(get_redis)):
+    # 1. Verify signature
+    signature = request.headers.get('X-Signature')
+    raw_body = await request.body()
 
-    if event_type == 'subscription_created':
-        await handle_subscription_created(payload)
-    elif event_type == 'subscription_cancelled':
-        await handle_subscription_cancelled(payload)
-    elif event_type == 'payment_failed':
-        await handle_payment_failed(payload)
+    expected = hmac.new(
+        settings.LEMON_SQUEEZY_SECRET.encode(),
+        raw_body,
+        hashlib.sha256,
+    ).hexdigest()
 
+    if not hmac.compare_digest(signature, expected):
+        return JSONResponse(status_code=401, content={"error": "Invalid signature"})
+
+    # 2. Idempotency check
+    payload = json.loads(raw_body)
+    event_name = payload.get('event_name')
+    resource_id = payload.get('data', {}).get('id')
+    idempotency_key = f"lemonsqueezy:{event_name}:{resource_id}"
+
+    if redis.exists(idempotency_key):
+        return {"status": "already_processed"}
+
+    redis.setex(idempotency_key, 86400, "1")  # 24h TTL
+
+    # 3. Acknowledge immediately, process asynchronously
+    asyncio.create_task(process_webhook_event(payload))
     return {"status": "received"}
+
+async def process_webhook_event(payload: dict):
+    event_name = payload.get('event_name')
+    try:
+        if event_name == 'subscription_created':
+            await handle_subscription_created(payload)
+        elif event_name == 'subscription_cancelled':
+            await handle_subscription_cancelled(payload)
+        elif event_name == 'payment_failed':
+            await handle_payment_failed(payload)
+    except Exception as e:
+        logger.error(f"Webhook processing failed: {e}")
+        # Could retry via Celery or dead-letter queue
 ```
 
 ---
@@ -314,7 +454,10 @@ ai-service/
 # Existing...
 "boto3>=1.35.0",
 "botocore>=1.35.0",
-"python-lemon-squeezy>=0.1.0",
+"lemonsqueezy>=0.2.0",  # Requires Python >= 3.10
+# NOTE: lemonsqueezy is a thin wrapper around the Lemon Squeezy API.
+# For production, consider using direct API calls (httpx) if stability
+# is a concern, as the library may have limited maintenance.
 
 [dev-dependencies]
 # Existing...

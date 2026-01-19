@@ -7,6 +7,7 @@ These tasks handle async processing:
 
 import asyncio
 import logging
+import os
 import uuid
 from datetime import datetime
 from typing import Any
@@ -46,9 +47,19 @@ celery_app.conf.update(
 # Async Helper
 # =============================================================================
 
-async def _run_async(coro):
-    """Run async code in sync Celery context."""
-    return await coro
+async def _run_with_prisma(coro):
+    """Run async code with Prisma connection management.
+
+    This helper ensures proper connect/disconnect lifecycle for Prisma
+    when running in synchronous Celery task context.
+    """
+    from prisma import Prisma
+    prisma = Prisma()
+    try:
+        await prisma.connect()
+        return await coro(prisma)
+    finally:
+        await prisma.disconnect()
 
 
 # =============================================================================
@@ -80,20 +91,44 @@ def process_event_task(self, event_id: str) -> dict[str, Any]:
     logger.info(f"Processing event: {event_id}")
 
     try:
-        from prisma import Prisma
         from ai_service.graphs import (
             route_to_vertical,
             create_vertical_agent_graph,
             ActionProposalState,
         )
 
-        prisma = Prisma()
+        async def _process_with_db(prisma):
+            event = await prisma.event.find_unique(where={"id": event_id})
 
-        async def _fetch_event():
-            return await prisma.event.find_unique(where={"id": event_id})
+            if not event:
+                return {"error": "Event not found", "event_id": event_id}
 
-        async def _create_proposal(result, vertical):
-            return await prisma.actionproposal.create(
+            # Route to vertical
+            event_type = event.source_type or "generic"
+            vertical = route_to_vertical(event_type)
+
+            logger.info(f"Routing event {event_id} to vertical: {vertical}")
+
+            # Create initial state
+            state = ActionProposalState(
+                event_id=event.id,
+                event_type=event_type,
+                vertical=vertical,
+                urgency="medium",
+                status="pending",
+                confidence=0.0,
+                event_context=event.payload or {},
+            )
+
+            # Get and compile graph
+            graph = create_vertical_agent_graph(vertical)
+
+            # Execute graph with checkpointer
+            config = {"configurable": {"thread_id": event.id}}
+            result = graph.invoke(state, config=config)
+
+            # Create proposal in database
+            proposal = await prisma.actionproposal.create(
                 data={
                     "id": result.get("event_id") or f"prop_{event_id}",
                     "status": result.get("status", "pending"),
@@ -109,18 +144,18 @@ def process_event_task(self, event_id: str) -> dict[str, Any]:
                 }
             )
 
-        async def _mark_processed():
+            # Mark event as processed
             await prisma.event.update(
                 where={"id": event_id},
                 data={"processed": True},
             )
 
-        async def _log_audit(proposal_id, vertical):
+            # Log to audit
             await prisma.auditlog.create(
                 data={
                     "action": "proposal_created",
                     "entity_type": "action_proposal",
-                    "entity_id": proposal_id,
+                    "entity_id": proposal.id,
                     "payload": {
                         "event_id": event_id,
                         "vertical": vertical,
@@ -129,53 +164,15 @@ def process_event_task(self, event_id: str) -> dict[str, Any]:
                 }
             )
 
-        # Run async operations
-        event = asyncio.run(_fetch_event())
+            logger.info(f"Created proposal: {proposal.id}")
+            return {
+                "proposal_id": proposal.id,
+                "status": proposal.status,
+                "vertical": vertical,
+            }
 
-        if not event:
-            logger.error(f"Event not found: {event_id}")
-            return {"error": "Event not found", "event_id": event_id}
-
-        # Route to vertical
-        event_type = event.source_type or "generic"
-        vertical = route_to_vertical(event_type)
-
-        logger.info(f"Routing event {event_id} to vertical: {vertical}")
-
-        # Create initial state
-        state = ActionProposalState(
-            event_id=event.id,
-            event_type=event_type,
-            vertical=vertical,
-            urgency="medium",
-            status="pending",
-            confidence=0.0,
-            event_context=event.payload or {},
-        )
-
-        # Get and compile graph
-        graph = create_vertical_agent_graph(vertical)
-
-        # Execute graph with checkpointer
-        config = {"configurable": {"thread_id": event.id}}
-        result = graph.invoke(state, config=config)
-
-        # Create proposal in database
-        proposal = asyncio.run(_create_proposal(result, vertical))
-
-        # Mark event as processed
-        asyncio.run(_mark_processed())
-
-        # Log to audit
-        asyncio.run(_log_audit(proposal.id, vertical))
-
-        logger.info(f"Created proposal: {proposal.id}")
-
-        return {
-            "proposal_id": proposal.id,
-            "status": proposal.status,
-            "vertical": vertical,
-        }
+        # Run with proper Prisma connection lifecycle
+        return asyncio.run(_run_with_prisma(_process_with_db))
 
     except Exception as e:
         logger.error(f"Error processing event {event_id}: {e}")
@@ -216,16 +213,20 @@ def execute_proposal_task(
     logger.info(f"Executing proposal: {proposal_id}")
 
     try:
-        from prisma import Prisma
         from ai_service.integrations.executor import execute_proposal
 
-        prisma = Prisma()
+        async def _execute_with_db(prisma):
+            # Fetch proposal
+            proposal = await prisma.actionproposal.find_unique(where={"id": proposal_id})
 
-        async def _fetch_proposal():
-            return await prisma.actionproposal.find_unique(where={"id": proposal_id})
+            if not proposal:
+                return {"error": "Proposal not found", "proposal_id": proposal_id}
 
-        async def _create_execution():
-            return await prisma.execution.create(
+            if proposal.status != "approved":
+                return {"error": "Proposal not approved", "proposal_id": proposal_id}
+
+            # Create execution record
+            execution = await prisma.execution.create(
                 data={
                     "id": str(uuid.uuid4()),
                     "proposal_id": proposal_id,
@@ -234,82 +235,59 @@ def execute_proposal_task(
                 }
             )
 
-        async def _update_execution(exec_id, success, result, error):
+            # Execute the action
+            result = await execute_proposal(
+                proposal_id=proposal_id,
+                action_type=proposal.action_type,
+                payload=proposal.payload or {},
+            )
+
+            # Update execution and proposal
             await prisma.execution.update(
-                where={"id": exec_id},
+                where={"id": execution.id},
                 data={
-                    "status": "succeeded" if success else "failed",
+                    "status": "succeeded" if result.success else "failed",
                     "finished_at": datetime.utcnow(),
-                    "result": result,
-                    "error": error,
+                    "result": result.result,
+                    "error": result.error,
+                }
+            )
+            await prisma.actionproposal.update(
+                where={"id": proposal_id},
+                data={
+                    "status": "executed" if result.success else "failed",
+                    "executed_at": datetime.utcnow(),
                 }
             )
 
-        async def _update_proposal(status, executed_at=None):
-            data = {"status": status}
-            if executed_at:
-                data["executed_at"] = executed_at
-            await prisma.actionproposal.update(
-                where={"id": proposal_id},
-                data=data,
-            )
-
-        async def _log_audit(exec_id, success, error):
+            # Log to audit
             await prisma.auditlog.create(
                 data={
                     "action": "execution_completed",
                     "entity_type": "execution",
-                    "entity_id": exec_id,
+                    "entity_id": execution.id,
                     "payload": {
                         "proposal_id": proposal_id,
-                        "success": success,
-                        "error": error,
+                        "success": result.success,
+                        "error": result.error,
                         "actor": actor,
                     },
                 }
             )
 
-        # Fetch proposal
-        proposal = asyncio.run(_fetch_proposal())
-
-        if not proposal:
-            logger.error(f"Proposal not found: {proposal_id}")
-            return {"error": "Proposal not found", "proposal_id": proposal_id}
-
-        if proposal.status != "approved":
-            logger.error(f"Proposal not approved: {proposal_id}, status={proposal.status}")
-            return {"error": "Proposal not approved", "proposal_id": proposal_id}
-
-        # Create execution record
-        execution = asyncio.run(_create_execution())
-
-        # Execute the action
-        result = asyncio.run(
-            execute_proposal(
-                proposal_id=proposal_id,
-                action_type=proposal.action_type,
-                payload=proposal.payload or {},
+            logger.info(
+                f"Execution completed: proposal={proposal_id}, "
+                f"success={result.success}"
             )
-        )
+            return {
+                "execution_id": execution.id,
+                "proposal_id": proposal_id,
+                "success": result.success,
+                "error": result.error,
+            }
 
-        # Update execution and proposal
-        asyncio.run(_update_execution(execution.id, result.success, result.result, result.error))
-        asyncio.run(_update_proposal("executed" if result.success else "failed", datetime.utcnow()))
-
-        # Log to audit
-        asyncio.run(_log_audit(execution.id, result.success, result.error))
-
-        logger.info(
-            f"Execution completed: proposal={proposal_id}, "
-            f"success={result.success}"
-        )
-
-        return {
-            "execution_id": execution.id,
-            "proposal_id": proposal_id,
-            "success": result.success,
-            "error": result.error,
-        }
+        # Run with proper Prisma connection lifecycle
+        return asyncio.run(_run_with_prisma(_execute_with_db))
 
     except Exception as e:
         logger.error(f"Error executing proposal {proposal_id}: {e}")

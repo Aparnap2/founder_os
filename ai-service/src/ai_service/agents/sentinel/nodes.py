@@ -9,7 +9,7 @@ import logging
 import re
 from typing import Any
 
-from langgraph.types import Command
+from langgraph.types import Command, interrupt
 
 from .state import SentinelState
 from ai_service.memory.graph import GraphService

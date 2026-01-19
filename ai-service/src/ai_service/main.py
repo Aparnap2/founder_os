@@ -180,7 +180,7 @@ async def generate_analytics_stream_endpoint(
                 "data": json.dumps({"error": str(e)}),
             }
 
-    return StreamingResponse(
+    return EventSourceResponse(
         event_generator(),
         media_type="text/event-stream",
         headers={

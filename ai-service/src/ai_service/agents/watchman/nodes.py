@@ -31,6 +31,7 @@ async def gather_context(
 
     Returns:
         Dict with active_developers, last_commit, urgent_tickets, etc.
+        Includes "error": True and "error_message" on failure.
     """
     context = {
         "active_developers": 0,
@@ -41,6 +42,8 @@ async def gather_context(
         "staging_instances_running": 0,
         "check_timestamp": datetime.utcnow(),
         "org_id": org_id,
+        "error": False,
+        "error_message": None,
     }
 
     try:
@@ -74,6 +77,10 @@ async def gather_context(
 
     except Exception as e:
         logger.error(f"Failed to gather watchman context: {e}")
+        context["error"] = True
+        context["error_message"] = str(e)
+        # Re-raise to allow upstream handling
+        raise
 
     return context
 

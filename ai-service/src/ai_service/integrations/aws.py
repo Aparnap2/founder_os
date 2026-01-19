@@ -4,6 +4,7 @@ Provides Boto3 wrappers for EC2, EBS, IAM operations.
 Supports both real AWS and mock testing with moto.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -182,7 +183,11 @@ class AWSClient:
             )
 
     def _setup_mock(self):
-        """Setup moto mock for testing."""
+        """Setup moto mock for testing.
+
+        Raises:
+            RuntimeError: If moto is not installed when mock=True
+        """
         try:
             import moto
 
@@ -191,8 +196,12 @@ class AWSClient:
             self.ec2 = boto3.client("ec2", region_name=self.aws_region)
             self.iam = boto3.client("iam")
             logger.info("Using moto mock for AWS")
-        except ImportError:
-            logger.warning("moto not installed, real AWS calls will fail")
+        except ImportError as e:
+            logger.error(f"moto not installed: {e}")
+            raise RuntimeError(
+                "moto is required for mock=True mode. "
+                "Install it with: pip install moto"
+            ) from e
 
     def close(self):
         """Clean up mock resources."""
@@ -226,7 +235,10 @@ class AWSClient:
             filters.append({"Name": "instance-state-name", "Values": state_filter})
 
         try:
-            response = self.ec2.describe_instances(Filters=filters)
+            response = await asyncio.to_thread(
+                self.ec2.describe_instances,
+                Filters=filters,
+            )
             instances = []
 
             for reservation in response["Reservations"]:
@@ -267,10 +279,15 @@ class AWSClient:
         try:
             if dry_run:
                 # Verify permissions - DryRunOperation error is expected
-                self.ec2.stop_instances(InstanceIds=instance_ids, DryRun=True)
+                await asyncio.to_thread(
+                    self.ec2.stop_instances,
+                    InstanceIds=instance_ids,
+                    DryRun=True,
+                )
                 return {"dry_run": True, "message": "Permission check passed"}
 
-            response = self.ec2.stop_instances(
+            response = await asyncio.to_thread(
+                self.ec2.stop_instances,
                 InstanceIds=instance_ids,
                 Force=force,
                 DryRun=False,
@@ -308,10 +325,15 @@ class AWSClient:
         """
         try:
             if dry_run:
-                self.ec2.start_instances(InstanceIds=instance_ids, DryRun=True)
+                await asyncio.to_thread(
+                    self.ec2.start_instances,
+                    InstanceIds=instance_ids,
+                    DryRun=True,
+                )
                 return {"dry_run": True, "message": "Permission check passed"}
 
-            response = self.ec2.start_instances(
+            response = await asyncio.to_thread(
+                self.ec2.start_instances,
                 InstanceIds=instance_ids,
                 DryRun=False,
             )
@@ -340,7 +362,8 @@ class AWSClient:
             List of unattached volumes with cost estimates
         """
         try:
-            response = self.ec2.describe_volumes(
+            response = await asyncio.to_thread(
+                self.ec2.describe_volumes,
                 Filters=[{"Name": "status", "Values": ["available"]}]
             )
 
@@ -363,7 +386,7 @@ class AWSClient:
             List of all volumes
         """
         try:
-            response = self.ec2.describe_volumes()
+            response = await asyncio.to_thread(self.ec2.describe_volumes)
             return [
                 EBSVolume.from_boto3(vol)
                 for vol in response["Volumes"]
@@ -388,10 +411,18 @@ class AWSClient:
         """
         try:
             if dry_run:
-                self.ec2.delete_volume(VolumeId=volume_id, DryRun=True)
+                await asyncio.to_thread(
+                    self.ec2.delete_volume,
+                    VolumeId=volume_id,
+                    DryRun=True,
+                )
                 return {"dry_run": True, "message": "Permission check passed"}
 
-            self.ec2.delete_volume(VolumeId=volume_id, DryRun=False)
+            await asyncio.to_thread(
+                self.ec2.delete_volume,
+                VolumeId=volume_id,
+                DryRun=False,
+            )
             logger.info(f"Deleted volume: {volume_id}")
 
             return {"deleted": volume_id}
@@ -420,7 +451,10 @@ class AWSClient:
 
             cutoff = datetime.now(timezone.utc) - timedelta(days=days_old)
 
-            response = self.ec2.describe_snapshots(OwnerIds=["self"])
+            response = await asyncio.to_thread(
+                self.ec2.describe_snapshots,
+                OwnerIds=["self"],
+            )
             old_snapshots = []
 
             for snap in response["Snapshots"]:
@@ -456,12 +490,15 @@ class AWSClient:
             List of IAM users
         """
         try:
-            response = self.iam.list_users()
+            response = await asyncio.to_thread(self.iam.list_users)
             users = []
 
             for user in response["Users"]:
                 # Get user groups
-                groups_response = self.iam.list_groups_for_user(UserName=user["UserName"])
+                groups_response = await asyncio.to_thread(
+                    self.iam.list_groups_for_user,
+                    UserName=user["UserName"],
+                )
                 groups = [g["GroupName"] for g in groups_response["Groups"]]
 
                 users.append(IAMUser.from_boto3(user, groups))
@@ -483,7 +520,10 @@ class AWSClient:
             List of access key IDs
         """
         try:
-            response = self.iam.list_access_keys(UserName=username)
+            response = await asyncio.to_thread(
+                self.iam.list_access_keys,
+                UserName=username,
+            )
             return [k["AccessKeyId"] for k in response["AccessKeyMetadata"]]
         except ClientError as e:
             logger.error(f"Failed to list access keys for {username}: {e}")
@@ -504,7 +544,8 @@ class AWSClient:
             Delete operation result
         """
         try:
-            self.iam.delete_access_key(
+            await asyncio.to_thread(
+                self.iam.delete_access_key,
                 UserName=username,
                 AccessKeyId=access_key_id,
             )
@@ -526,9 +567,13 @@ class AWSClient:
         try:
             removed_from = []
 
-            groups_response = self.iam.list_groups_for_user(UserName=username)
+            groups_response = await asyncio.to_thread(
+                self.iam.list_groups_for_user,
+                UserName=username,
+            )
             for group in groups_response["Groups"]:
-                self.iam.remove_user_from_group(
+                await asyncio.to_thread(
+                    self.iam.remove_user_from_group,
                     GroupName=group["GroupName"],
                     UserName=username,
                 )

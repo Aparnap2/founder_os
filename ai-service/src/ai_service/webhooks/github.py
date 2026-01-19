@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -21,8 +22,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/webhook", tags=["webhook"])
 
-# Configuration - should come from environment in production
-import os
+# Configuration - loaded from environment
 GITHUB_WEBHOOK_SECRET: str | None = os.getenv("GITHUB_WEBHOOK_SECRET")
 
 
