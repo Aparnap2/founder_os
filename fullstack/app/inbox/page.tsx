@@ -12,8 +12,8 @@ export default function InboxPage() {
     async function fetchProposals() {
       try {
         const url = filter === "all"
-          ? "http://localhost:3000/api/actions"
-          : `http://localhost:3000/api/actions?status=${filter}`;
+          ? "/api/actions"
+          : `/api/actions?status=${filter}`;
         const res = await fetch(url);
         if (res.ok) {
           const data = await res.json();
