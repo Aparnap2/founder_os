@@ -89,7 +89,7 @@ class TestMessageIngestion:
                 memory._vector_store = mock_vs
 
                 now = datetime.now(timezone.utc)
-                ids = await memory.ingest_message(
+                await memory.ingest_message(
                     content="Customer reported billing issue",
                     speaker="support_agent",
                     timestamp=now,
