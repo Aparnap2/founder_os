@@ -37,6 +37,9 @@ def verify_signature(payload: bytes, signature: str | None) -> bool:
         True if signature is valid
     """
     if not GITHUB_WEBHOOK_SECRET:
+        if os.getenv("ENV") == "production":
+             logger.error("Webhook secret not configured in production environment!")
+             return False
         logger.warning("Webhook secret not configured, skipping signature verification")
         return True
 
