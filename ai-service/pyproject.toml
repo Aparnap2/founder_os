@@ -28,6 +28,9 @@ dependencies = [
     "psycopg[binary]>=3.2.0",
     # AWS Lambda adapter
     "mangum>=0.20.0",
+    # AWS SDK for Python
+    "boto3>=1.35.0",
+    "botocore>=1.35.0",
 ]
 
 [project.optional-dependencies]
@@ -39,6 +42,8 @@ dev = [
     "ruff>=0.8.0",
     "locust>=2.3.0",
     "deepeval>=1.0.0",
+    # AWS mocking for tests
+    "moto>=5.0.0",
 ]
 
 [tool.hatch.build.targets.wheel]
