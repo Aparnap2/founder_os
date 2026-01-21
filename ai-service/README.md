@@ -1,138 +1,81 @@
-# ExecOps AI Service
+# EchoTeam
 
-AI-powered internal operating system for SaaS founders that connects work (Linear/GitHub), money (Stripe), and rules (SOPs) to automate operations and enforce compliance.
+**Tagline**: "Clone yourself into a virtual team of supportive interns — 10x your bandwidth without ever hiring."
 
-## Sentinel: PR Compliance Agent
+## Product Overview
 
-The first vertical implemented is **Sentinel** - an AI agent that enforces deployment compliance by analyzing PRs against SOP policies.
+EchoTeam is a SaaS virtual office that lets solopreneurs and small founders create hyper-personalized AI "clones" of themselves as specialized supportive interns. These clones handle draining, non-core tasks while perfectly mirroring the founder's voice, style, preferences, and evolving context.
 
-### Features
+### Core Value Proposition
 
-- **Linear-GitHub Integration**: Links PRs to Linear issues automatically
-- **SOP Compliance**: Validates PRs against deployment policies
-- **Risk Scoring**: Calculates risk based on graph context (Neo4j)
-- **LLM-Powered Analysis**: Uses Qwen 2.5 Coder (Ollama) for intelligent decisions
-- **Slack Notifications**: Alerts humans for block/warn decisions
-- **Human-in-the-Loop**: Uses LangGraph interrupts for approval workflow
+- **True Cloning**: Interns don't feel generic — they write emails, summarize info, and prioritize exactly like you
+- **10x Productivity**: Reclaim 15–30 hours/week on drudgery
+- **Virtual Office Feel**: Dashboard shows "your team" at work
+- **Safe & Obedient**: All critical actions require approval; strict guardrails
 
-### Architecture
+## MVP Clones
 
-```
-┌─────────────┐     ┌─────────────┐     ┌─────────────┐
-│   GitHub    │────▶│  Sentinel   │────▶│    Slack    │
-│   Webhook   │     │   LangGraph │     │  Approval   │
-└─────────────┘     └─────────────┘     └─────────────┘
-                            │
-                    ┌───────▼───────┐
-                    │     Neo4j     │
-                    │  Graph Brain  │
-                    └───────────────┘
-                            │
-                    ┌───────▼───────┐
-                    │    Ollama     │
-                    │ Qwen 2.5 Coder│
-                    └───────────────┘
-```
+### 1. Admin Clone (Inbox + Calendar Master)
+- Triage/summarize/draft emails in your exact tone
+- Optimize calendar, suggest reschedules, block focus time
+- Meeting transcription → action items
 
-### Compliance Rules
+### 2. Ops/Coordination Clone
+- Manage tasks/lists (Todoist, Notion, Slack)
+- Chase follow-ups, organize files your way
+- Daily/weekly digests
 
-| Rule | Condition | Decision |
-|------|-----------|----------|
-| Linear Issue | No issue linked | BLOCK |
-| Issue State | Not IN_PROGRESS or REVIEW | WARN |
-| Needs Spec | Issue has "Needs Spec" label | WARN |
-| Valid PR | All checks pass | PASS (auto-approve) |
+### 3. Research & Insights Clone
+- Quick web/market scans compiled in your format
+- Light finance: expense categorization, simple reports
+- Pattern-based alerts
 
-### Project Structure
+## Architecture
 
 ```
-ai-service/
-├── src/ai_service/
-│   ├── agents/sentinel/     # Sentinel LangGraph workflow
-│   │   ├── state.py         # SentinelState TypedDict
-│   │   ├── nodes.py         # extract, compliance, execute nodes
-│   │   └── graph.py         # StateGraph compilation
-│   ├── integrations/        # Third-party clients
-│   │   ├── github.py        # GitHub API
-│   │   ├── slack.py         # Slack webhooks
-│   │   └── mock_clients.py  # Test mocks
-│   ├── memory/
-│   │   └── graph.py         # Neo4j GraphService
-│   ├── llm/
-│   │   └── service.py       # Ollama LLM integration
-│   ├── sop/                 # SOP loading & validation
-│   │   ├── loader.py
-│   │   └── validator.py
-│   └── webhooks/
-│       └── github.py        # PR event handler
-├── tests/
-│   └── test_sentinel.py     # 32 integration tests
-└── pyproject.toml
+┌─────────────────────────────────────────────────────────────┐
+│                      EchoTeam Platform                       │
+├─────────────────────────────────────────────────────────────┤
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────────┐ │
+│  │   Admin  │  │   Ops    │  │ Research │  │ Founder      │ │
+│  │  Clone   │  │  Clone   │  │  Clone   │  │ Memory       │ │
+│  └────┬─────┘  └────┬─────┘  └────┬─────┘  └──────────────┘ │
+│       │             │             │             │            │
+│       └─────────────┼─────────────┼─────────────┘            │
+│                     ▼                                     │
+│            ┌─────────────────┐                             │
+│            │   LangGraph     │                             │
+│            │  Orchestration  │                             │
+│            └────────┬────────┘                             │
+│                     │                                      │
+│       ┌─────────────┼─────────────┐                        │
+│       ▼             ▼             ▼                        │
+│  ┌─────────┐  ┌──────────┐  ┌──────────┐                   │
+│  │ Graphiti│  │  LLM     │  │   App    │                   │
+│  │   Neo4j │  │  (Claude)│  │Integrations│                  │
+│  └─────────┘  └──────────┘  └──────────┘                   │
+└─────────────────────────────────────────────────────────────┘
 ```
 
-### Getting Started
+## Tech Stack
 
-#### Prerequisites
+- **Memory**: Graphiti + Neo4j for temporal knowledge graphs
+- **Agents**: LangGraph for multi-clone orchestration
+- **Reasoning**: Claude/GPT-4o with long context
+- **Integrations**: Gmail, Calendar, Notion, Slack, Drive
 
-- **Neo4j**: `bolt://localhost:7687` (neo4j/founderos_secret)
-- **PostgreSQL**: For LangGraph checkpointer
-- **Redis**: For Celery task queue
-- **Ollama**: With `qwen2.5-coder:3b` model
-
-#### Run with Docker
+## Getting Started
 
 ```bash
-# Start infrastructure
-docker run -d --name neo4j -p 7687:7687 -p 7474:7474 -e NEO4J_AUTH=neo4j/founderos_secret neo4j:5.14
-docker run -d --name ollama -p 11434:11434 ollama/ollama
-docker exec ollama ollama pull qwen2.5-coder:3b
-
-# Run AI service
-cd /home/aparna/Desktop/founder_os/ai-service
-source .venv/bin/activate
-uvicorn ai_service.main:app --reload
+# Coming soon
 ```
 
-#### Running Tests
+## Pricing
 
-```bash
-cd /home/aparna/Desktop/founder_os/ai-service
-source .venv/bin/activate
-pytest tests/test_sentinel.py -v
+- **Free Tier**: 1 clone (limited actions)
+- **Pro**: $99/month — Full 3 clones + deep cloning
+- **Team**: $199+/month — More clones, advanced integrations
 
-# Results: 32 passed
-```
-
-#### Test Coverage
-
-- **Mock Clients**: GitHub, Slack, Linear (14 tests)
-- **Sentinel Nodes**: extract_linear_context, check_compliance, execute (9 tests)
-- **LLM Integration**: Ollama health, PR analysis (4 tests)
-- **E2E Workflows**: Full PR review workflow (2 tests)
-- **GraphService**: Neo4j operations (3 tests)
-
-### API Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/webhooks/github` | POST | Handle PR events |
-| `/health` | GET | Service health check |
-| `/sentinel/status/{event_id}` | GET | Get workflow status |
-
-### Environment Variables
-
-```bash
-GITHUB_TOKEN=ghp_xxx
-GITHUB_REPO_OWNER=owner
-GITHUB_REPO_NAME=repo
-SLACK_WEBHOOK_URL=https://hooks.slack.com/...
-NEO4J_URI=bolt://localhost:7687
-NEO4J_USER=neo4j
-NEO4J_PASSWORD=founderos_secret
-OLLAMA_BASE_URL=http://localhost:11434
-USE_LLM_COMPLIANCE=true
-```
-
-### License
+## License
 
 MIT
