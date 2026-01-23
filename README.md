@@ -1,6 +1,8 @@
-# ExecOps
+# ExecOps + OpsMate
 
-Active agent automation for SaaS founders. Four vertical agents handle domain-specific workflows with human-in-the-loop approval.
+**ExecOps**: AI-powered internal operating system for SaaS founders.
+
+**OpsMate**: AWS cost optimization extension with intelligent agents for cloud resource management.
 
 ## Quick Start
 
@@ -24,20 +26,37 @@ Webhooks → AI Service (/process_event) → Vertical Agents
                                     ↓
                          ┌──────────┴──────────┐
                          ↓         ↓         ↓         ↓
-                   Release    Customer   Runway    Team
-                   Hygiene      Fire      Money     Pulse
+                   Sentinel    Watchman   Hunter     Guard
+                   (PR Comp)   (Staging)  (EBS)      (IAM)
                          ↓         ↓         ↓         ↓
                     [ActionProposal] → Inbox UI → Approve/Reject
 ```
 
-## Vertical Agents
+## Vertical Agents (OpsMate Extension)
 
-| Agent | Triggers | Actions |
-|-------|----------|---------|
-| **Release Hygiene** | `sentry.error`, `github.deploy` | rollback, alert_dev |
-| **Customer Fire** | `intercom.ticket`, `zendesk.ticket` | senior_assign, apology_email |
-| **Runway/Money** | `stripe.invoice`, `stripe.payment_failed` | card_update_email, investigate |
-| **Team Pulse** | `github.commit`, `github.activity` | calendar_invite, sentiment_check |
+| Agent | Purpose | Triggers |
+|-------|---------|----------|
+| **Sentinel** | PR compliance & deployment policy | GitHub PR events |
+| **Watchman** | Night Watchman - auto-shutdown staging | Schedule (8PM) / inactivity |
+| **Hunter** | Zombie Hunter - unattached EBS cleanup | On-demand / schedule |
+| **Guard** | Access Guard - IAM revocation on departure | Slack/GitHub membership changes |
+
+## OpsMate Features (Coming Soon)
+
+### Watchman (Night Watchman)
+- Detects team offline (no commits, no active tickets)
+- Auto-shutdown staging environments at night
+- Saves ~60% on staging EC2 costs
+
+### Hunter (Zombie Hunter)
+- Scans for unattached EBS volumes
+- Identifies old snapshots (30+ days)
+- Proposes cleanup with cost savings
+
+### Guard (Access Guard)
+- Monitors Slack/GitHub org membership
+- Detects departures with grace period
+- Human-in-the-loop IAM access revocation
 
 ## API
 
@@ -45,7 +64,7 @@ Webhooks → AI Service (/process_event) → Vertical Agents
 # Process event through vertical agent
 curl -X POST http://localhost:8000/process_event \
   -H "Content-Type: application/json" \
-  -d '{"event_type": "stripe.payment_failed", "urgency": "high"}'
+  -d '{"event_type": "github.pr", "urgency": "medium"}'
 
 # List pending proposals
 curl http://localhost:8000/proposals?status=pending_approval
@@ -57,5 +76,13 @@ curl -X POST http://localhost:8000/proposals/{id}/reject -d '{"reason": "..."}'
 
 ## Tests
 
-- **26** vertical agent tests: `uv run pytest ai-service/tests/ -v`
-- **17** Inbox UI tests: `pnpm test`
+- **292** tests passing: `uv run pytest ai-service/tests/ -v`
+- **3** skipped (Neo4j not available)
+
+## Tech Stack
+
+- **LangGraph** for agent orchestration
+- **PostgreSQL + Prisma** for persistence
+- **Redis + Celery** for async tasks
+- **Neo4j** for graph context
+- **Boto3** for AWS integration
