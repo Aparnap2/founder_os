@@ -1,6 +1,6 @@
 # ExecOps AI Service
 
-AI-powered internal operating system for SaaS founders that connects work (Linear/GitHub), money (Stripe), and rules (SOPs) to automate operations and enforce compliance.
+AI-powered internal operating system for SaaS founders. Core of OpsMate platform.
 
 ## Sentinel: PR Compliance Agent
 
@@ -13,9 +13,9 @@ The first vertical implemented is **Sentinel** - an AI agent that enforces deplo
 - **Risk Scoring**: Calculates risk based on graph context (Neo4j)
 - **LLM-Powered Analysis**: Uses Qwen 2.5 Coder (Ollama) for intelligent decisions
 - **Slack Notifications**: Alerts humans for block/warn decisions
-- **Human-in-the-Loop**: Uses LangGraph interrupts for approval workflow
+- **Human-in-the-Lop**: Uses LangGraph interrupts for approval workflow
 
-### Architecture
+## Architecture
 
 ```
 ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
@@ -34,6 +34,16 @@ The first vertical implemented is **Sentinel** - an AI agent that enforces deplo
                     └───────────────┘
 ```
 
+## OpsMate Extension (Coming Soon)
+
+The following agents are being added for AWS cost optimization:
+
+| Agent | Purpose |
+|-------|---------|
+| **Watchman** | Auto-shutdown staging when team is offline |
+| **Hunter** | Find and cleanup unattached EBS volumes |
+| **Guard** | Revoke IAM access on team departure |
+
 ### Compliance Rules
 
 | Rule | Condition | Decision |
@@ -48,25 +58,26 @@ The first vertical implemented is **Sentinel** - an AI agent that enforces deplo
 ```
 ai-service/
 ├── src/ai_service/
-│   ├── agents/sentinel/     # Sentinel LangGraph workflow
-│   │   ├── state.py         # SentinelState TypedDict
-│   │   ├── nodes.py         # extract, compliance, execute nodes
-│   │   └── graph.py         # StateGraph compilation
-│   ├── integrations/        # Third-party clients
-│   │   ├── github.py        # GitHub API
-│   │   ├── slack.py         # Slack webhooks
-│   │   └── mock_clients.py  # Test mocks
+│   ├── agents/
+│   │   ├── sentinel/       # PR compliance (DONE)
+│   │   ├── watchman/       # Night Watchman (TODO)
+│   │   ├── hunter/         # Zombie Hunter (TODO)
+│   │   └── guard/          # Access Guard (TODO)
+│   ├── integrations/
+│   │   ├── github.py       # GitHub API
+│   │   ├── slack.py        # Slack webhooks
+│   │   ├── aws.py          # AWS Boto3 (TODO)
+│   │   └── mock_clients.py # Test mocks
 │   ├── memory/
-│   │   └── graph.py         # Neo4j GraphService
+│   │   └── graph.py        # Neo4j GraphService
 │   ├── llm/
-│   │   └── service.py       # Ollama LLM integration
-│   ├── sop/                 # SOP loading & validation
-│   │   ├── loader.py
-│   │   └── validator.py
-│   └── webhooks/
-│       └── github.py        # PR event handler
+│   │   └── service.py      # Ollama LLM integration
+│   ├── webhooks/
+│   │   └── github.py       # PR event handler
+│   └── tasks/
+│       └── tasks.py        # Celery tasks
 ├── tests/
-│   └── test_sentinel.py     # 32 integration tests
+│   └── test_sentinel.py    # 29 tests
 └── pyproject.toml
 ```
 
@@ -98,18 +109,10 @@ uvicorn ai_service.main:app --reload
 ```bash
 cd /home/aparna/Desktop/founder_os/ai-service
 source .venv/bin/activate
-pytest tests/test_sentinel.py -v
+pytest tests/ -v
 
-# Results: 32 passed
+# Results: 292 passed, 3 skipped
 ```
-
-#### Test Coverage
-
-- **Mock Clients**: GitHub, Slack, Linear (14 tests)
-- **Sentinel Nodes**: extract_linear_context, check_compliance, execute (9 tests)
-- **LLM Integration**: Ollama health, PR analysis (4 tests)
-- **E2E Workflows**: Full PR review workflow (2 tests)
-- **GraphService**: Neo4j operations (3 tests)
 
 ### API Endpoints
 
@@ -131,6 +134,9 @@ NEO4J_USER=neo4j
 NEO4J_PASSWORD=founderos_secret
 OLLAMA_BASE_URL=http://localhost:11434
 USE_LLM_COMPLIANCE=true
+AWS_ACCESS_KEY_ID=xxx
+AWS_SECRET_ACCESS_KEY=xxx
+AWS_REGION=us-east-1
 ```
 
 ### License
