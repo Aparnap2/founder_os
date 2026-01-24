@@ -3,6 +3,7 @@
 Defines the state for monitoring and revoking access on team departure.
 """
 
+from datetime import datetime
 from typing import Optional
 from typing_extensions import TypedDict
 
@@ -28,6 +29,11 @@ class GuardState(TypedDict):
     - Detected departed users
     - Revocation actions
     """
+    # Event metadata
+    event_id: str
+    org_id: str
+    urgency: str
+
     # Current state from integrations
     iam_users: list[dict]
     slack_members: list[str]  # List of emails
@@ -51,6 +57,60 @@ class GuardState(TypedDict):
 
     # Metadata
     scan_timestamp: str
-    org_id: str
     dry_run: bool
+    status: str
     error_message: Optional[str]
+    slack_message: Optional[dict]
+
+
+def create_initial_guard_state(
+    event_id: str,
+    urgency: str = "medium",
+    org_id: str = "default",
+    dry_run: bool = True,
+) -> GuardState:
+    """Create initial GuardState for an access audit.
+
+    Args:
+        event_id: Unique event identifier
+        urgency: Urgency level (low, medium, high)
+        org_id: Organization ID
+        dry_run: Whether to run in dry-run mode
+
+    Returns:
+        Initial GuardState dict
+    """
+    return {
+        # Event metadata
+        "event_id": event_id,
+        "org_id": org_id,
+        "urgency": urgency,
+
+        # Current state from integrations
+        "iam_users": [],
+        "slack_members": [],
+        "github_members": [],
+
+        # Departure detection
+        "departed_users": [],
+        "stale_users": [],
+
+        # Revocation actions
+        "users_to_revoke": [],
+        "approved_for_revocation": False,
+        "approval_action": None,
+        "approved_by": None,
+
+        # Execution results
+        "revoked_users": [],
+        "removed_from_groups": {},
+        "deleted_access_keys": {},
+        "failed_revocations": {},
+
+        # Metadata
+        "scan_timestamp": datetime.utcnow().isoformat(),
+        "dry_run": dry_run,
+        "status": "pending",
+        "error_message": None,
+        "slack_message": None,
+    }

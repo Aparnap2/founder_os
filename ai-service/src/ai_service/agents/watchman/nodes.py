@@ -150,7 +150,7 @@ async def should_shutdown(
         return False, f"Team active: {activity_reason}"
 
     # Check if within quiet hours
-    if quiet_hours_start <= 24:
+    if quiet_hours_start < 24:
         # Handle overnight quiet hours (e.g., 20:00 to 08:00)
         if quiet_hours_start > quiet_hours_end:
             is_quiet_hours = current_hour >= quiet_hours_start or current_hour < quiet_hours_end
@@ -162,7 +162,7 @@ async def should_shutdown(
         else:
             return False, "Team offline but outside quiet hours"
 
-    # If no quiet hours configured, always shutdown when offline
+    # If no quiet hours configured (quiet_hours_start >= 24), always shutdown when offline
     return True, "Team offline, no quiet hours configured"
 
 
@@ -219,6 +219,8 @@ async def execute_shutdown(
         error_msg = f"Failed to shutdown instances: {e}"
         logger.error(error_msg)
         result["error_message"] = error_msg
+        # Add failed instances to skipped list
+        result["skipped_instances"] = instance_ids
 
     return result
 

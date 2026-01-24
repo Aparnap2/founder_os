@@ -18,6 +18,31 @@ from ai_service.integrations.aws import AWSClient
 logger = logging.getLogger(__name__)
 
 
+def normalize_email(email: str) -> str:
+    """Normalize email address for comparison.
+
+    Removes +suffixes commonly used for email filtering:
+    - "bob+work@gmail.com" -> "bob@gmail.com"
+    - "ALICE@EXAMPLE.COM" -> "alice@example.com"
+
+    Args:
+        email: Email address to normalize
+
+    Returns:
+        Normalized email address
+    """
+    if not email or "@" not in email:
+        return email.lower() if email else email
+
+    local, domain = email.split("@", 1)
+
+    # Remove +suffix from local part
+    if "+" in local:
+        local = local.split("+")[0]
+
+    return f"{local.lower()}@{domain.lower()}"
+
+
 async def scan_iam_users(
     aws_client: AWSClient,
 ) -> list[dict]:
@@ -117,24 +142,25 @@ def detect_departures(
     """
     departed = []
 
-    # Convert None to empty sets for membership testing
-    slack_set = set(slack_emails) if slack_emails is not None else set()
-    github_set = set(github_emails) if github_emails is not None else set()
+    # Normalize external emails for comparison
+    slack_set = {normalize_email(e) for e in slack_emails} if slack_emails is not None else set()
+    github_set = {normalize_email(e) for e in github_emails} if github_emails is not None else set()
 
     for user in iam_users:
-        email = user.get("email", "").lower()
+        email = user.get("email", "")
         if not email:
             continue
 
+        normalized_email = normalize_email(email)
         missing_from = []
 
         # Only flag as missing if we successfully retrieved the membership list
-        if slack_emails is not None and email not in slack_set:
+        if slack_emails is not None and normalized_email not in slack_set:
             missing_from.append("slack")
         elif slack_emails is None:
             logger.debug(f"Skipping Slack check for {email} (service unavailable)")
 
-        if github_emails is not None and email not in github_set:
+        if github_emails is not None and normalized_email not in github_set:
             missing_from.append("github")
         elif github_emails is None:
             logger.debug(f"Skipping GitHub check for {email} (service unavailable)")
