@@ -77,7 +77,6 @@ async def main():
             feedback = await agent.learn_from_feedback(
                 decision_id=decision.decision_id,
                 feedback="approved",
-                reasoning="Agent decision was correct",
             )
             print(f"Feedback learned: {feedback['learned']}")
 
