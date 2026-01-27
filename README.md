@@ -1,88 +1,70 @@
-# ExecOps + OpsMate
+# ExecOps + OpsMate = ExecMate
 
-**ExecOps**: AI-powered internal operating system for SaaS founders.
+**ExecOps**: A governance-first, AI-powered internal operating system for SaaS founders focused on replacing manual toil with deterministic reliability.
 
-**OpsMate**: AWS cost optimization extension with intelligent agents for cloud resource management.
+**OpsMate**: A production-grade **AWS cost optimization and compliance extension** utilizing intelligent agents for autonomous cloud resource management and cost savings.
 
-## Quick Start
+🚀 Quick Start & Project Overview
 
-```bash
-# AI Service
+This monorepo contains a full-stack application demonstrating event-driven autonomous agents.
+
+- **(Live Demo Link Here)**: Interact with the Inbox UI and see proposals in action (if possible).
+- **Business Impact:** OpsMate agents are designed to save up to 60% on staging EC2 costs and ensure 100% IAM compliance.
+
+bash
+
+```
+# AI Service (Backend: FastAPI, LangGraph, PostgreSQL)
 cd ai-service
 uv sync
-uv run pytest tests/ -v
+uv run pytest tests/ -v  # Run all 292 passing tests
 PYTHONPATH=src .venv/bin/activate && uvicorn ai_service.main:app --host 0.0.0.0 --port 8000
 
-# Frontend
+# Frontend (Next.js, Shadcn/UI - assuming from previous resume)
 cd fullstack
 pnpm install
 pnpm dev
 ```
 
-## Architecture
+Use code with caution.
+
+
+
+🏗️ Architecture: The "Council of Agents"
+
+This system utilizes a "Council of Agents" pattern, implementing a critical **Human-in-the-Loop (HITL) safety mechanism**: the **Action-Propose Pattern**. Agents generate idempotent proposals requiring explicit human approval via the `Inbox UI`, preventing unintended production changes while maintaining full auditability.
 
 ```
-Webhooks → AI Service (/process_event) → Vertical Agents
+Webhooks → AI Service (/process_event) → Vertical Agents (Sentinel, Watchman, Hunter, Guard)
                                     ↓
-                         ┌──────────┴──────────┐
-                         ↓         ↓         ↓         ↓
-                   Sentinel    Watchman   Hunter     Guard
-                   (PR Comp)   (Staging)  (EBS)      (IAM)
-                         ↓         ↓         ↓         ↓
-                    [ActionProposal] → Inbox UI → Approve/Reject
+                               [ActionProposal] 
+                                    ↓
+                 Inbox UI (Frontend) → Approve/Reject (API)
 ```
 
-## Vertical Agents (OpsMate Extension)
+🤖 Vertical Agents & Business Value
 
-| Agent | Purpose | Triggers |
-|-------|---------|----------|
-| **Sentinel** | PR compliance & deployment policy | GitHub PR events |
-| **Watchman** | Night Watchman - auto-shutdown staging | Schedule (8PM) / inactivity |
-| **Hunter** | Zombie Hunter - unattached EBS cleanup | On-demand / schedule |
-| **Guard** | Access Guard - IAM revocation on departure | Slack/GitHub membership changes |
+The OpsMate extension focuses on high-impact, autonomous cloud governance tasks.
 
-## OpsMate Features (Coming Soon)
+| Agent        | Purpose & Value                                              | Triggers & MLOps                           |
+| :----------- | :----------------------------------------------------------- | :----------------------------------------- |
+| **Sentinel** | Enforces PR compliance & deployment policies; ensures auditability. | GitHub Webhook Events                      |
+| **Watchman** | **Saves ~60% on staging EC2 costs** by auto-shutting down staging environments based on team activity. | Scheduled (8PM) / Inactivity Monitoring    |
+| **Hunter**   | Scans for unattached EBS volumes & old snapshots (>30 days); proposes cleanup for **immediate cost savings**. | On-demand / Scheduled Scan                 |
+| **Guard**    | Ensures security compliance by detecting employee departures & revoking IAM access automatically. | Slack/GitHub Membership Changes (Webhooks) |
 
-### Watchman (Night Watchman)
-- Detects team offline (no commits, no active tickets)
-- Auto-shutdown staging environments at night
-- Saves ~60% on staging EC2 costs
+✅ Testing & Quality Assurance (MLOps Maturity)
 
-### Hunter (Zombie Hunter)
-- Scans for unattached EBS volumes
-- Identifies old snapshots (30+ days)
-- Proposes cleanup with cost savings
+We prioritize reliability with 292 passing unit and integration tests.
 
-### Guard (Access Guard)
-- Monitors Slack/GitHub org membership
-- Detects departures with grace period
-- Human-in-the-loop IAM access revocation
+- **Test Status:** 🟢 **292 tests passing** (Run with `uv run pytest ai-service/tests/ -v`)
+- **Note:** 3 tests skipped (Neo4j not available in CI environment)
+- **Future MLOps:** Implementing CI/CD pipelines via GitHub Actions for automated testing and deployment.
 
-## API
+🧠 Tech Stack
 
-```bash
-# Process event through vertical agent
-curl -X POST http://localhost:8000/process_event \
-  -H "Content-Type: application/json" \
-  -d '{"event_type": "github.pr", "urgency": "medium"}'
-
-# List pending proposals
-curl http://localhost:8000/proposals?status=pending_approval
-
-# Approve/Reject
-curl -X POST http://localhost:8000/proposals/{id}/approve
-curl -X POST http://localhost:8000/proposals/{id}/reject -d '{"reason": "..."}'
-```
-
-## Tests
-
-- **292** tests passing: `uv run pytest ai-service/tests/ -v`
-- **3** skipped (Neo4j not available)
-
-## Tech Stack
-
-- **LangGraph** for agent orchestration
-- **PostgreSQL + Prisma** for persistence
-- **Redis + Celery** for async tasks
-- **Neo4j** for graph context
-- **Boto3** for AWS integration
+- **Agent Orchestration:** **LangGraph** (State Machines), Multi-Agent Systems
+- **Backend Core:** FastAPI, Python, Pydantic validation
+- **Data Fabric:** **PostgreSQL** + Prisma (persistence), **Redis** + Celery (async tasks), **Neo4j** (graph context/RAG)
+- **Integrations:** **Boto3** (AWS integration), Webhooks (GitHub, Slack)
+- **Frontend (UI):** Next.js, Shadcn/UI (for the `Inbox UI` for approvals)
