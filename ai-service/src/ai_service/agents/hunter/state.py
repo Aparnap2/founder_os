@@ -3,6 +3,7 @@
 Defines the state for scanning and cleaning up zombie AWS resources.
 """
 
+from datetime import datetime
 from typing import Optional
 from typing_extensions import TypedDict
 
@@ -47,7 +48,60 @@ class HunterState(TypedDict):
     monthly_savings: float
 
     # Metadata
+    event_id: str
+    urgency: str
     scan_timestamp: str
     org_id: str
     dry_run: bool
+    status: str
     error_message: Optional[str]
+
+
+def create_initial_hunter_state(
+    event_id: str,
+    urgency: str = "medium",
+    org_id: str = "default",
+    dry_run: bool = True,
+) -> HunterState:
+    """Create initial HunterState for a zombie scan.
+
+    Args:
+        event_id: Unique event identifier
+        urgency: Urgency level (low, medium, high)
+        org_id: Organization ID
+        dry_run: Whether to run in dry-run mode
+
+    Returns:
+        Initial HunterState dict
+    """
+    return {
+        # Scan results
+        "zombie_volumes": [],
+        "zombie_snapshots": [],
+        "total_monthly_waste": 0.0,
+
+        # Cleanup action
+        "volumes_to_delete": [],
+        "snapshots_to_delete": [],
+        "approved_for_deletion": False,
+        "approval_action": None,
+        "approved_by": None,
+
+        # Execution results
+        "deleted_volumes": [],
+        "failed_deletions": {},
+        "deleted_snapshots": [],
+        "failed_snapshot_deletions": {},
+
+        # Savings
+        "monthly_savings": 0.0,
+
+        # Metadata
+        "event_id": event_id,
+        "urgency": urgency,
+        "scan_timestamp": datetime.utcnow().isoformat(),
+        "org_id": org_id,
+        "dry_run": dry_run,
+        "status": "pending",
+        "error_message": None,
+    }

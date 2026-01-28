@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..',
 
 from ai_service.agents.sentinel.state import create_initial_sentinel_state
 from ai_service.agents.sentinel.nodes import check_compliance
-from ai_service.evals.metrics import (
+from ai_service.deepeval_metrics.metrics import (
     SOPComplianceMetric,
     HallucinationMetric,
     ContextPrecisionMetric,

@@ -1,0 +1,245 @@
+# OpsMate Deployment Testing Rig
+#
+# Sequential container testing without docker-compose (per RAM constraints)
+# Usage: make -f Makefile.opsmate <target>
+#
+# Prerequisites:
+# - Docker installed
+# - At least 4GB RAM available
+
+.PHONY: help network redis neo4j app test tests cleanup stop-all
+
+# Network name for container communication
+NETWORK_NAME := opsmate-net
+
+# Container names
+REDIS_CONTAINER := opsmate-redis
+NEO4J_CONTAINER := opsmate-neo4j
+APP_CONTAINER := opsmate-app
+
+# Ports
+REDIS_PORT := 6379
+NEO4J_BOLT_PORT := 7687
+NEO4J_HTTP_PORT := 7474
+APP_PORT := 8000
+
+# Environment
+COMPOSE_FILE ?= docker-compose.yml
+DOCKERFILE ?= Dockerfile
+
+# =============================================================================
+# Help
+# =============================================================================
+
+help:
+	@echo "OpsMate Testing Rig - Sequential Container Testing"
+	@echo ""
+	@echo "Usage: make -f Makefile.opsmate <target>"
+	@echo ""
+	@echo "Targets:"
+	@echo "  network      - Create Docker network"
+	@echo "  redis        - Start Redis container"
+	@echo "  neo4j        - Start Neo4j container"
+	@echo "  app-build    - Build the app container"
+	@echo "  app          - Start the app container"
+	@echo "  test         - Run all tests"
+	@echo "  tests        - Run agent-specific tests"
+	@echo "  cleanup      - Remove test containers and network"
+	@echo "  stop-all     - Stop all running containers"
+	@echo "  health       - Check all service health"
+	@echo ""
+	@echo "One-liner (full stack):"
+	@echo "  make network redis neo4j app-build app test"
+
+# =============================================================================
+# Network Setup
+# =============================================================================
+
+network:
+	@echo "Creating Docker network: $(NETWORK_NAME)"
+	@docker network create $(NETWORK_NAME) 2>/dev/null || echo "Network already exists"
+	@echo "Network created successfully"
+
+# =============================================================================
+# Redis (Task Queue)
+# =============================================================================
+
+redis:
+	@echo "Starting Redis container..."
+	@docker run -d \
+		--name $(REDIS_CONTAINER) \
+		--net $(NETWORK_NAME) \
+		-p $(REDIS_PORT9 \
+		):637redis:alpine \
+		2>/dev/null || echo "Redis may already be running"
+	@echo "Redis started on port $(REDIS_PORT)"
+	@sleep 2
+	@echo "Testing Redis connection..."
+	@docker run --rm --net $(NETWORK_NAME) redis:alpine redis-cli -h $(REDIS_CONTAINER) ping
+	@echo "Redis is healthy"
+
+redis-stop:
+	@docker stop $(REDIS_CONTAINER) 2>/dev/null || true
+	@docker rm $(REDIS_CONTAINER) 2>/dev/null || true
+
+# =============================================================================
+# Neo4j (Graph Brain)
+# =============================================================================
+
+neo4j:
+	@echo "Starting Neo4j container..."
+	@docker run -d \
+		--name $(NEO4J_CONTAINER) \
+		--net $(NETWORK_NAME) \
+		-p $(NEO4J_HTTP_PORT):7474 \
+		-p $(NEO4J_BOLT_PORT):7687 \
+		-e NEO4J_AUTH=neo4j/testpassword \
+		-e NEO4J_PLUGINS='["apoc", "graph-data-science"]' \
+		neo4j:community \
+		2>/dev/null || echo "Neo4j may already be running"
+	@echo "Neo4j started (HTTP: $(NEO4J_HTTP_PORT), Bolt: $(NEO4J_BOLT_PORT))"
+	@sleep 5
+	@echo "Testing Neo4j connection..."
+	@curl -s -u neo4j:testpassword \
+		-H "Content-Type: application/json" \
+		-X POST http://localhost:$(NEO4J_HTTP_PORT)/db/neo4j/tx/commit \
+		-d '{"statements":[{"statement":"RETURN 1 as test"}]}' | grep -q "test" && echo "Neo4j is healthy" || echo "Neo4j may still be starting"
+
+neo4j-stop:
+	@docker stop $(NEO4J_CONTAINER) 2>/dev/null || true
+	@docker rm $(NEO4J_CONTAINER) 2>/dev/null || true
+
+# =============================================================================
+# App Build
+# =============================================================================
+
+app-build:
+	@echo "Building OpsMate app container..."
+	@docker build -t $(APP_CONTAINER):latest -f $(DOCKERFILE) . --no-cache
+	@echo "App container built successfully"
+
+app-build-no-cache:
+	@echo "Building OpsMate app container (no cache)..."
+	@docker build -t $(APP_CONTAINER):latest -f $(DOCKERFILE) .
+	@echo "App container built successfully"
+
+# =============================================================================
+# App
+# =============================================================================
+
+app: app-build
+	@echo "Starting OpsMate app container..."
+	@docker run -d \
+		--name $(APP_CONTAINER) \
+		--net $(NETWORK_NAME) \
+		-p $(APP_PORT):8000 \
+		-e REDIS_URL=redis://$(REDIS_CONTAINER):6379 \
+		-e NEO4J_URI=bolt://$(NEO4J_CONTAINER):7687 \
+		-e NEO4J_USER=neo4j \
+		-e NEO4J_PASSWORD=testpassword \
+		-e DATABASE_URL=postgresql://postgres:postgres@postgres:5432/postgres \
+		-e USE_POSTGRES_CHECKPOINTER=false \
+		$(APP_CONTAINER):latest \
+		2>/dev/null || echo "App may already be running"
+	@echo "App started on port $(APP_PORT)"
+	@sleep 3
+	@echo "Testing app health..."
+	@curl -s http://localhost:$(APP_PORT)/health || echo "App may still be starting"
+
+app-stop:
+	@docker stop $(APP_CONTAINER) 2>/dev/null || true
+	@docker rm $(APP_CONTAINER) 2>/dev/null || true
+
+# =============================================================================
+# Tests
+# =============================================================================
+
+test: tests
+	@echo ""
+	@echo "=========================================="
+	@echo "All tests completed!"
+	@echo "=========================================="
+
+tests:
+	@echo "Running OpsMate agent tests..."
+	@echo ""
+	@echo "1. Running Hunter (Zombie Hunter) tests..."
+	@.venv/bin/pytest tests/test_hunter.py -v --tb=short || echo "Hunter tests completed with status: $$?"
+	@echo ""
+	@echo "2. Running Watchman (Night Watchman) tests..."
+	@.venv/bin/pytest tests/test_watchman.py -v --tb=short || echo "Watchman tests completed with status: $$?"
+	@echo ""
+	@echo "3. Running Guard (Access Guard) tests..."
+	@.venv/bin/pytest tests/test_guard.py -v --tb=short || echo "Guard tests completed with status: $$?"
+	@echo ""
+	@echo "4. Running full test suite..."
+	@.venv/bin/pytest tests/ -v --tb=short -x || echo "Tests completed"
+
+test-hunter:
+	@echo "Running Hunter tests..."
+	@.venv/bin/pytest tests/test_hunter.py -v --tb=short
+
+test-watchman:
+	@echo "Running Watchman tests..."
+	@.venv/bin/pytest tests/test_watchman.py -v --tb=short
+
+test-guard:
+	@echo "Running Guard tests..."
+	@.venv/bin/pytest tests/test_guard.py -v --tb=short
+
+test-e2e:
+	@echo "Running E2E API tests..."
+	@echo "Triggering Zombie Scan..."
+	@curl -s -X POST http://localhost:$(APP_PORT)/agents/hunter/scan \
+		-H "Authorization: Bearer test_token" | head -c 500
+	@echo ""
+	@echo "Triggering Access Audit..."
+	@curl -s -X POST http://localhost:$(APP_PORT)/agents/guard/audit | head -c 500
+	@echo ""
+
+# =============================================================================
+# Health Checks
+# =============================================================================
+
+health:
+	@echo "Checking service health..."
+	@echo ""
+	@echo "Redis: $$(docker run --rm --net $(NETWORK_NAME) redis:alpine redis-cli -h $(REDIS_CONTAINER) ping 2>/dev/null || echo 'NOT RUNNING')"
+	@echo "Neo4j: $$(curl -s -o /dev/null -w '%{http_code}' -u neo4j:testpassword http://localhost:$(NEO4J_HTTP_PORT)/ 2>/dev/null || echo 'NOT RUNNING')"
+	@echo "App: $$(curl -s -o /dev/null -w '%{http_code}' http://localhost:$(APP_PORT)/health 2>/dev/null || echo 'NOT RUNNING')"
+
+# =============================================================================
+# Cleanup
+# =============================================================================
+
+cleanup: stop-all
+	@echo "Removing Docker network..."
+	@docker network rm $(NETWORK_NAME) 2>/dev/null || echo "Network already removed"
+	@echo "Cleanup complete"
+
+stop-all:
+	@echo "Stopping all containers..."
+	@docker stop $(REDIS_CONTAINER) $(NEO4J_CONTAINER) $(APP_CONTAINER) 2>/dev/null || true
+	@docker rm $(REDIS_CONTAINER) $(NEO4J_CONTAINER) $(APP_CONTAINER) 2>/dev/null || true
+	@echo "All containers stopped"
+
+# =============================================================================
+# Quick Start (all-in-one)
+# =============================================================================
+
+quick-start: network redis neo4j app-build app
+	@echo ""
+	@echo "=========================================="
+	@echo "OpsMate is running!"
+	@echo "=========================================="
+	@echo "Redis:   localhost:$(REDIS_PORT)"
+	@echo "Neo4j:   localhost:$(NEO4J_HTTP_PORT) (neo4j/testpassword)"
+	@echo "App:     localhost:$(APP_PORT)"
+	@echo ""
+	@echo "Run 'make -f Makefile.opsmate test' to verify"
+
+quick-test: network redis neo4j app-build app tests
+	@echo ""
+	@echo "=========================================="
+	@echo "Quick test complete!"
+	@echo "=========================================="
